@@ -33,6 +33,7 @@ jobs:
           PAGE_ID: ${{ vars.PAGE_ID || '1516231928232345' }}  # Beauty-Grid Facebook Page
           IG_TOKEN: ${{ secrets.IG_TOKEN }}
           CHECK_ONLY: ${{ inputs.check_only }}
+          CROSSPOST_FACEBOOK: "true"  # every post also goes to the Facebook Page
         run: python post.py
       - name: Save status
         if: always()

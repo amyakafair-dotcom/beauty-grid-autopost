@@ -1,12 +1,16 @@
-"""Publish due rows from posts.csv to Beauty-Grid on Instagram and Facebook.
+"""Publish due rows from posts.csv to the brand's Instagram account and Facebook Page.
 
-Env: IG_TOKEN (Instagram user token from the app's "API setup with Instagram login").
-     IG_USER_ID optional (looked up from the token). IG_API_HOST optional:
-     set to graph.facebook.com to use a Facebook Page token instead (needed for "facebook").
+Env: IG_TOKEN      Instagram token (IG... = Instagram login, EAA... = Facebook login).
+     IG_USER_ID    optional; looked up from the token.
+     FB_PAGE_TOKEN Facebook Page token. If empty and IG_TOKEN is a Facebook-login token,
+                   the Page token is fetched with it (needs pages_manage_posts).
+     PAGE_ID       optional; looked up from the Page token.
+     CROSSPOST_FACEBOOK  "true" = every row also goes to Facebook, whatever `platforms` says.
 CSV columns: time (ISO 8601 with offset), type (IMAGE|REEL), media_url, caption, platforms, status.
-platforms: "instagram", "facebook" or both (empty = both).
-Due rows get published to each platform not yet in status; status records "platform:id" per success,
-or "platform:ERROR <msg>" on failure (cleared and retried on the next run).
+Due rows get published to each wanted platform not yet in status; status records "platform:id"
+per success, or "platform:ERROR <msg>" on failure (retried on the next run).
+A platform is never started more than MAX_LATE_HOURS after the row's time, so turning on
+Facebook later does not re-post old rows.
 """
 import csv
 import json
@@ -17,23 +21,31 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-_raw = os.environ.get("IG_TOKEN", "")
-# Tolerate stray quotes, spaces, newlines or words pasted around the token.
-_m = re.search(r"[A-Za-z0-9_\-]{60,}", _raw)
-TOKEN = _m.group(0) if _m else _raw.strip()
+
+def clean(raw):
+    # Tolerate stray quotes, spaces, newlines or words pasted around a token.
+    m = re.search(r"[A-Za-z0-9_\-]{60,}", raw or "")
+    return m.group(0) if m else (raw or "").strip()
+
+
+TOKEN = clean(os.environ.get("IG_TOKEN"))
 # Instagram-login tokens (IG...) use graph.instagram.com; Facebook-login tokens (EA...) use graph.facebook.com.
 HOST = os.environ.get("IG_API_HOST") or ("graph.instagram.com" if TOKEN.startswith("IG") else "graph.facebook.com")
 API = f"https://{HOST}/v23.0"
+FB_API = "https://graph.facebook.com/v23.0"
 CSV_PATH = "posts.csv"
 USER = os.environ.get("IG_USER_ID", "")
+CROSSPOST = os.environ.get("CROSSPOST_FACEBOOK", "").lower() == "true"
+MAX_LATE = timedelta(hours=float(os.environ.get("MAX_LATE_HOURS") or 24))
+_page = None  # (page_id, page_token), resolved once
 
 
-def call(method, path, token=None, **params):
+def call(method, path, token=None, api=None, **params):
     params["access_token"] = token or TOKEN
     data = urllib.parse.urlencode(params).encode()
-    url = f"{API}/{path}"
+    url = f"{api or API}/{path}"
     if method == "GET":
         url, data = f"{url}?{data.decode()}", None
     try:
@@ -43,13 +55,28 @@ def call(method, path, token=None, **params):
         raise RuntimeError(json.load(e).get("error", {}).get("message", str(e)))
 
 
+def page():
+    """Return (page_id, page_token), or None when no Page token can be had."""
+    global _page
+    if _page is None:
+        pid = os.environ.get("PAGE_ID", "").strip()
+        pt = clean(os.environ.get("FB_PAGE_TOKEN"))
+        if not pt and pid and TOKEN.startswith("EA"):
+            try:
+                pt = call("GET", pid, TOKEN, FB_API, fields="access_token").get("access_token", "")
+            except RuntimeError as e:
+                print(f"facebook: no Page token from IG_TOKEN ({e})", file=sys.stderr)
+        if pt and not pid:
+            pid = call("GET", "me", pt, FB_API, fields="id")["id"]
+        _page = (pid, pt) if pt and pid else False
+    return _page or None
+
+
 def publish_facebook(row):
-    # Needs PAGE_ID; the Page token is fetched with IG_TOKEN (which must have pages_manage_posts).
-    page = os.environ.get("PAGE_ID") or call("GET", "me", fields="id")["id"]
-    pt = os.environ.get("FB_PAGE_TOKEN", "").strip() or call("GET", page, fields="access_token").get("access_token") or TOKEN
+    pid, pt = page()
     if row["type"].upper() == "REEL":
-        return call("POST", f"{page}/videos", pt, file_url=row["media_url"], description=row["caption"])["id"]
-    return call("POST", f"{page}/photos", pt, url=row["media_url"], message=row["caption"])["id"]
+        return call("POST", f"{pid}/videos", pt, FB_API, file_url=row["media_url"], description=row["caption"])["id"]
+    return call("POST", f"{pid}/photos", pt, FB_API, url=row["media_url"], message=row["caption"])["id"]
 
 
 def publish_instagram(row):
@@ -70,15 +97,33 @@ def publish_instagram(row):
     return call("POST", f"{USER}/media_publish", creation_id=c["id"])["id"]
 
 
-def check():
-    """Print which Instagram account the token reaches; publishes nothing."""
+def find_user():
     global USER
+    if USER:
+        return
+    if HOST == "graph.instagram.com":
+        USER = call("GET", "me", fields="user_id")["user_id"]
+    else:
+        pages = call("GET", "me/accounts", fields="instagram_business_account")["data"]
+        USER = next((p["instagram_business_account"]["id"] for p in pages if "instagram_business_account" in p), "")
+        if not USER:
+            sys.exit("No Instagram account found for this token; set the IG_USER_ID secret.")
+
+
+def check():
+    """Print which Instagram account and Facebook Page the tokens reach; publishes nothing."""
     if not TOKEN:
         sys.exit("IG_TOKEN secret is missing.")
-    print(f"token: {len(_raw)} chars stored, {len(TOKEN)} used, starts {TOKEN[:3]}..., host {HOST}")
-    USER = USER or call("GET", "me", fields="user_id")["user_id"]
+    print(f"token: {len(TOKEN)} chars, starts {TOKEN[:3]}..., host {HOST}")
+    find_user()
     info = call("GET", USER, fields="username,media_count")
     print(f"OK: token reaches @{info.get('username')} (id {USER}, {info.get('media_count')} posts) via {HOST}")
+    p = page()
+    if p:
+        name = call("GET", p[0], p[1], FB_API, fields="name").get("name")
+        print(f"OK: Facebook Page '{name}' (id {p[0]}) ready")
+    else:
+        print("facebook: no Page token yet, Facebook posts are skipped (set FB_PAGE_TOKEN)")
 
 
 def main():
@@ -92,27 +137,26 @@ def main():
     publishers = {"instagram": publish_instagram, "facebook": publish_facebook}
     failed = False
     for row in rows:
-        if datetime.fromisoformat(row["time"]) > now:
+        due = datetime.fromisoformat(row["time"])
+        if due > now:
             continue
         wanted = [p.strip() for p in (row.get("platforms") or "instagram,facebook").split(",") if p.strip()]
+        if CROSSPOST and "facebook" not in wanted:
+            wanted.append("facebook")
         done = [s for s in (row["status"] or "").split()
                 if s.split(":")[0] in publishers and not s.endswith(":ERROR")]
+        tried = {s.split(":")[0] for s in (row["status"] or "").split() if ":" in s}
         todo = [p for p in wanted if not any(s.startswith(p + ":") for s in done)]
-        if not os.environ.get("FB_PAGE_TOKEN", "").strip():
-            todo = [p for p in todo if p != "facebook"]  # Facebook waits until FB_PAGE_TOKEN is set
+        # Too late to start a platform that was never tried (e.g. Facebook switched on later).
+        todo = [p for p in todo if p in tried or now - due <= MAX_LATE]
+        if "facebook" in todo and not page():
+            todo.remove("facebook")  # Facebook waits until a Page token is available
         if not todo:
             continue
         if not TOKEN:
             sys.exit("IG_TOKEN secret is missing; add it in repo Settings > Secrets.")
-        global USER
-        if not USER:
-            if HOST == "graph.instagram.com":
-                USER = call("GET", "me", fields="user_id")["user_id"]
-            else:
-                pages = call("GET", "me/accounts", fields="instagram_business_account")["data"]
-                USER = next((p["instagram_business_account"]["id"] for p in pages if "instagram_business_account" in p), "")
-                if not USER:
-                    sys.exit("No Instagram account found for this token; set the IG_USER_ID secret.")
+        if "instagram" in todo:
+            find_user()
         errors = []
         for platform in todo:
             try:
