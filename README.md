@@ -1,6 +1,6 @@
-# Beauty-Grid — Instagram + Facebook autopost
+# Beauty-Grid — Instagram autopost
 
-Publishes scheduled posts to @beauty.griderp and the Beauty-Grid Facebook Page through the official Meta Graph API. Runs hourly on GitHub Actions; no computer needs to stay on.
+Publishes scheduled posts to @beauty.griderp through the official Meta Graph API. Instagram only: Facebook is switched off (`FACEBOOK: "off"` in the workflow), whatever the `platforms` column says. Runs hourly on GitHub Actions, plus daily dispatches at the post times.
 
 Meta app: **Beauty-Grid Autopost**, business portfolio **Beauty Grid**.
 
@@ -9,13 +9,7 @@ Meta app: **Beauty-Grid Autopost**, business portfolio **Beauty Grid**.
 Settings → Environments → **autopost** → Add environment secret:
 
 - `IG_TOKEN` — token from the app (Use cases → Instagram API → API setup with Unified login → Generate token). Must include `pages_manage_posts` for Facebook.
-- `FB_PAGE_TOKEN` — Beauty-Grid Page token (Graph API Explorer → app Beauty-Grid Autopost → `pages_manage_posts`, `pages_show_list` → extend → `me/accounts`). Optional when `IG_TOKEN` already has `pages_manage_posts` (the Page token is then fetched with it). Without either, Facebook is skipped.
-
-Every post goes to Instagram and the Facebook Page together (`CROSSPOST_FACEBOOK` in the workflow). A platform is never started more than 24 hours after a row's time, so switching Facebook on later does not re-post old rows.
-
 @beauty.griderp Instagram id 17841480792574426 is set in the workflow.
-
-The Facebook Page id is set in the workflow (`PAGE_ID`, Beauty-Grid = 1516231928232345).
 
 Test: Actions → *Beauty-Grid autopost* → **Run workflow** (with "Only check the token" ticked).
 

@@ -29,11 +29,9 @@ jobs:
       - name: Publish due posts
         env:
           IG_USER_ID: ${{ secrets.IG_USER_ID || '17841480792574426' }}  # @beauty.griderp
-          FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
-          PAGE_ID: ${{ vars.PAGE_ID || '1516231928232345' }}  # Beauty-Grid Facebook Page
           IG_TOKEN: ${{ secrets.IG_TOKEN }}
           CHECK_ONLY: ${{ inputs.check_only }}
-          CROSSPOST_FACEBOOK: "true"  # every post also goes to the Facebook Page
+          FACEBOOK: "off"  # Beauty-Grid posts to Instagram only
         run: python post.py
       - name: Save status
         if: always()
