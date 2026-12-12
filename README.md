@@ -8,7 +8,8 @@ Meta app: **Beauty-Grid Autopost**, business portfolio **Beauty Grid**.
 
 Settings → Environments → **autopost** → Add environment secret:
 
-- `IG_TOKEN` — token from the app (Use cases → Instagram API → API setup with Unified login → Generate token). Must include `pages_manage_posts` for Facebook.
+- `IG_TOKEN` — token from the app (Use cases → Instagram API → API setup with Unified login → Generate token).
+
 @beauty.griderp Instagram id 17841480792574426 is set in the workflow.
 
 Test: Actions → *Beauty-Grid autopost* → **Run workflow** (with "Only check the token" ticked).
