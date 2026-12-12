@@ -21,6 +21,8 @@ jobs:
     environment: autopost
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main  # latest posts.csv, so a queued run never re-posts a row
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
