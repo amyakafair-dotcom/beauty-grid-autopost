@@ -45,7 +45,7 @@ _page = None  # (page_id, page_token), resolved once
 # Private repo: raw.githubusercontent links don't work for Instagram, so local media files are uploaded to
 # private Supabase storage and posted with a short-lived signed link (see media-link edge function).
 MEDIA_FN = os.environ.get("MEDIA_FN", "")
-RAW = "https://raw.githubusercontent.com/amyakafair-dotcom/beauty-grid-autopost/main/"
+RAW = f"https://raw.githubusercontent.com/{os.environ.get('GITHUB_REPOSITORY', '')}/main/"
 _links = {}
 
 
@@ -53,14 +53,14 @@ def media_url(url):
     if not (MEDIA_FN and url.startswith(RAW)):
         return url
     if url not in _links:
-        req = urllib.request.Request(os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=beauty-grid-media",
+        req = urllib.request.Request(os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=autopost-media",
                                      headers={"Authorization": "Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
         with urllib.request.urlopen(req) as r:
             oidc = json.load(r)["value"]
         path = url[len(RAW):]
         kind = "video/mp4" if path.endswith(".mp4") else "image/png" if path.endswith(".png") else "image/jpeg"
         with open(path, "rb") as f:
-            req = urllib.request.Request(f"{MEDIA_FN}?name={urllib.parse.quote(os.path.basename(path))}", data=f.read(),
+            req = urllib.request.Request(f"{MEDIA_FN}?name={urllib.parse.quote(path.replace('/', '__'))}", data=f.read(),
                                          method="POST", headers={"Authorization": f"Bearer {oidc}", "Content-Type": kind})
         try:
             with urllib.request.urlopen(req) as r:
@@ -184,7 +184,7 @@ def check():
             first = next((r["media_url"] for r in csv.DictReader(f) if r["media_url"].startswith(RAW)), None)
         if first:
             with urllib.request.urlopen(media_url(first)) as r:
-                print(f"OK: private media link works ({r.status}, {os.path.basename(first)})")
+                print(f"OK: private media link works ({r.status}, {first[len(RAW):]})")
     p = None if FACEBOOK_OFF else page()
     if FACEBOOK_OFF:
         print("facebook: off (Instagram only)")
