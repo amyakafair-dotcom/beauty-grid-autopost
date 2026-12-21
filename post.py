@@ -9,7 +9,7 @@ Env: IG_TOKEN      Instagram token (IG... = Instagram login, EAA... = Facebook l
      FACEBOOK      "off" = Instagram only; Facebook is never tried.
 CSV columns: time (ISO 8601 with offset), type (IMAGE|REEL), media_url, caption, platforms, status.
 Due rows get published to each wanted platform not yet in status; status records "platform:id"
-per success, or "platform:ERROR <msg>" on failure (retried on the next run).
+per success, or "platform:ERROR <msg>" on failure (retried until MAX_LATE_HOURS after the row time).
 A platform is never started more than MAX_LATE_HOURS after the row's time, so turning on
 Facebook later does not re-post old rows.
 """
@@ -222,10 +222,10 @@ def main():
             wanted.append("facebook")
         done = [s for s in (row["status"] or "").split()
                 if s.split(":")[0] in publishers and not s.endswith(":ERROR")]
-        tried = {s.split(":")[0] for s in (row["status"] or "").split() if ":" in s}
         todo = [p for p in wanted if not any(s.startswith(p + ":") for s in done)]
-        # Too late to start a platform that was never tried (e.g. Facebook switched on later).
-        todo = [p for p in todo if p in tried or now - due <= MAX_LATE]
+        # Past MAX_LATE: never start a platform, and stop retrying failed ones, so one bad row
+        # cannot keep spending API calls (and keep every run red) forever.
+        todo = [p for p in todo if now - due <= MAX_LATE]
         if "facebook" in todo and (FACEBOOK_OFF or not page()):
             todo.remove("facebook")  # Facebook waits until a Page token is available
         if not todo:
