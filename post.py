@@ -80,7 +80,8 @@ def call(method, path, token=None, api=None, **params):
         with urllib.request.urlopen(urllib.request.Request(url, data=data, method=method)) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
-        raise RuntimeError(json.load(e).get("error", {}).get("message", str(e)))
+        err = json.load(e).get("error", {})
+        raise RuntimeError(f"{err.get('message', e)} ({err.get('code')}/{err.get('error_subcode')})")
 
 
 def page():
@@ -140,7 +141,16 @@ def publish_facebook(row):
     return call("POST", f"{pid}/photos", pt, FB_API, url=row["media_url"], message=row["caption"])["id"]
 
 
+def already_posted(caption):
+    """Return the id of a recent Instagram post with this caption, or None."""
+    recent = call("GET", f"{USER}/media", fields="id,caption", limit=50)["data"]
+    return next((m["id"] for m in recent if m.get("caption", "").split() == caption.split()), None)
+
+
 def publish_instagram(row):
+    # An earlier attempt that reported an error may still have gone live; never post it twice.
+    if "instagram:ERROR" in (row.get("status") or "") and (found := already_posted(row["caption"])):
+        return found
     if row["type"].upper() == "REEL":
         c = call("POST", f"{USER}/media", media_type="REELS", video_url=row["media_url"], caption=row["caption"])
         # Video needs processing before publish.
@@ -155,7 +165,14 @@ def publish_instagram(row):
             raise RuntimeError("video processing timed out")
     else:
         c = call("POST", f"{USER}/media", image_url=row["media_url"], caption=row["caption"])
-    return call("POST", f"{USER}/media_publish", creation_id=c["id"])["id"]
+    try:
+        return call("POST", f"{USER}/media_publish", creation_id=c["id"])["id"]
+    except RuntimeError:
+        # Meta can answer "Application request limit reached" (4/2207051) although the post went live.
+        time.sleep(10)
+        if call("GET", c["id"], fields="status_code")["status_code"] == "PUBLISHED":
+            return already_posted(row["caption"]) or c["id"]
+        raise
 
 
 def find_user():
